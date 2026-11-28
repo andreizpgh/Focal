@@ -14,7 +14,9 @@ internal object TextRules {
     /** Abbreviations whose period never ends a sentence (compared case-insensitively, letters only). */
     private val ABBREVIATIONS = setOf(
         "etc", "vs", "cf", "approx", "incl", "esp", "usw", "bzw", "ggf", "evtl", "inkl", "ca", "nr",
-        "dr", "prof", "mr", "mrs", "sr", "sra", "ecc", "pág", "tel",
+        "dr", "prof", "mr", "mrs", "sr", "sra", "ecc", "pág", "tel", "st", "av", "bd", "str",
+        "г", "гг", "ул", "д", "кв", "стр", "корп", "тыс", "млн", "млрд", "руб", "коп", "им",
+        "проф", "акад", "напр", "ср", "см", "рис", "табл",
     )
 
     /** Abbreviations listed only with this exact case: lowercase 'ms.' is usually milliseconds. */

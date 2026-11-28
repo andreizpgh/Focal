@@ -62,6 +62,28 @@ class AsrResultTest {
         }
     }
 
+    @Test fun sessionConfigDisablesSpinningEverywhereAndPrepackingOnLeanDevices() {
+        val dummy = java.io.File("model.onnx")
+        val dir = java.io.File("conf")
+        val lean = OfflineRecognizer.Config(
+            encoder = dummy, decoder = dummy, joiner = dummy, tokens = dummy,
+            threads = 2, cpuMemArena = false, configDirectory = dir,
+        )
+        val leanText = OfflineRecognizer.sessionConfigContent(lean)
+        assertTrue(leanText.contains("EnableCpuMemArena=0"))
+        assertTrue(leanText.contains("SessionConfig.session.disable_prepacking=1"))
+        assertTrue(leanText.contains("SessionConfig.session.intra_op.allow_spinning=0"))
+
+        val roomy = OfflineRecognizer.Config(
+            encoder = dummy, decoder = dummy, joiner = dummy, tokens = dummy,
+            threads = 4, cpuMemArena = true, configDirectory = dir,
+        )
+        val roomyText = OfflineRecognizer.sessionConfigContent(roomy)
+        assertTrue(!roomyText.contains("EnableCpuMemArena=0"))
+        assertTrue(!roomyText.contains("disable_prepacking"))
+        assertTrue(roomyText.contains("SessionConfig.session.intra_op.allow_spinning=0"))
+    }
+
     private fun raw(
         ends: IntArray = intArrayOf(3, 4, 9),
         timestamps: FloatArray? = floatArrayOf(0.24f, 0.4f, 0.56f),

@@ -317,4 +317,43 @@ class FormattingTest {
         assertEquals(listOf(0 until 16), Paragraphs.split(dictation(8, listOf(thought, 500L))))
         assertEquals(listOf(0 until 8, 8 until 16), Paragraphs.split(dictation(8, listOf(SpeechTuning.LONG_PAUSE_MS, 500L))))
     }
+
+    @Test
+    fun greekWordFinalUnknownPieceRecoversFinalSigmaWithoutTouchingMidWordOrOtherScripts() {
+        val greekFinal = WordBuilder.build(DecodedWindow(0, null, null, listOf(
+            AsrToken(" όπω", 0.10, 0.20, -0.01),
+            AsrToken("<unk>", 0.30, 0.08, -0.02),
+            AsrToken(",", 0.38, 0.04, -0.01),
+            AsrToken(" τη", 0.50, 0.16, -0.01),
+            AsrToken("<unk>", 0.66, 0.08, -0.01),
+            AsrToken(" κ", 0.90, 0.10, -0.05),
+            AsrToken("<unk>", 1.00, 0.08, -0.80),
+            AsrToken("σμος", 1.08, 0.20, -0.05),
+        )), 0)
+        assertEquals(listOf("όπως,", "της", "κσμος"), greekFinal.map { it.text })
+        assertEquals(listOf(false, false, true), greekFinal.map { it.unknownPiece })
+    }
+
+    @Test
+    fun smartParagraphsRespectCyrillicAbbreviationsMidClauseCommasAndBreathPauses() {
+        // Cyrillic abbreviation 'г.' with a 1.8 s pause does not split a paragraph mid-sentence.
+        val abbrevWords = listOf(
+            Word("Первая", 0, 400, 0.9, false, 0),
+            Word("фраза.", 450, 900, 0.9, false, 0),
+            Word("В", 1_200, 1_350, 0.9, false, 0),
+            Word("2026", 1_400, 1_800, 0.9, false, 0),
+            Word("г.", 1_850, 2_100, 0.9, false, 0),
+            Word("продолжаем", 3_900, 4_500, 0.9, false, 0),
+            Word("работу.", 4_550, 5_000, 0.9, false, 0),
+        )
+        assertEquals(listOf(0..6), Paragraphs.split(abbrevWords))
+
+        // Mid-clause comma followed by a 3.5 s thinking pause does not split inside the clause.
+        val commaClause = List(14) { i ->
+            val text = if (i == 12) "однако," else "слово"
+            val at = i * 400L + if (i == 13) 3_500L else 0L
+            Word(text, at, at + 300, 0.9, false, 0)
+        }
+        assertEquals(listOf(0..13), Paragraphs.split(commaClause))
+    }
 }

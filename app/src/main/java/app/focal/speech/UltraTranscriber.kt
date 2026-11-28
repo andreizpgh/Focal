@@ -1,5 +1,6 @@
 package app.focal.speech
 
+import app.focal.core.AudioConditioning
 import app.focal.core.DecodedWindow
 import app.focal.core.SpeechTuning
 import app.focal.core.Word
@@ -13,8 +14,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
-import kotlin.math.log10
 
 /**
  * Construct, prepare, transcribe and close on the service's single speech worker. [prepare] loads the
@@ -47,13 +46,21 @@ internal class UltraTranscriber(
         checkCancelled()
         val pcm = store.readAudio(window.noteId, window.audioStartMs, window.audioEndMs)
         check(pcm.isNotEmpty()) { "Saved audio is missing or damaged." }
-        val samples = FloatArray(pcm.size) { pcm[it] / 32768f }
+        val padLeadInMs = if (window.audioStartMs == window.ownStartMs && window.keepLoMs == null) {
+            SpeechTuning.START_PAD_MS
+        } else 0L
+        val samples = AudioConditioning.prepareWindowSamples(pcm, padLeadInMs = padLeadInMs)
+        if (samples == null) {
+            store.commitDecoded(window.id, ULTRA_ENGINE, RawAsr("", emptyList()))
+            return
+        }
         // The native thread count is fixed at recognizer creation. Keep one recognizer per service session.
         val engine = decoder ?: openDecoder(threads, ::checkCancelled).also { decoder = it }
         checkCancelled()
         val result = engine.decode(samples)
         checkCancelled()
-        store.commitDecoded(window.id, ULTRA_ENGINE, RawAsr(result.text, result.asrTokens()))
+        val tokens = AudioConditioning.shiftTokensForLeadIn(result.asrTokens(), padLeadInMs)
+        store.commitDecoded(window.id, ULTRA_ENGINE, RawAsr(result.text, tokens))
     }
 
     override suspend fun preview(store: NoteStore, noteId: String, startMs: Long, endMs: Long, threads: Int): List<Word> {
@@ -67,19 +74,14 @@ internal class UltraTranscriber(
 
         checkCancelled()
         val pcm = store.readAudio(noteId, startMs, endMs)
-        if (pcm.isEmpty()) return emptyList()
-        var peak = 0
-        for (sample in pcm) {
-            val level = if (sample == Short.MIN_VALUE) 32768 else abs(sample.toInt())
-            if (level > peak) peak = level
-        }
-        if (peak <= 0 || 20.0 * log10(peak / 32768.0) < SpeechTuning.SILENCE_PEAK_DBFS) return emptyList()
-        val samples = FloatArray(pcm.size) { pcm[it] / 32768f }
+        val padLeadInMs = if (startMs == 0L) SpeechTuning.START_PAD_MS else 0L
+        val samples = AudioConditioning.prepareWindowSamples(pcm, padLeadInMs = padLeadInMs) ?: return emptyList()
         val engine = decoder ?: openDecoder(threads, ::checkCancelled).also { decoder = it }
         checkCancelled()
         val result = engine.decode(samples)
         checkCancelled()
-        return WordBuilder.build(DecodedWindow(startMs, null, null, result.asrTokens()), 0)
+        val tokens = AudioConditioning.shiftTokensForLeadIn(result.asrTokens(), padLeadInMs)
+        return WordBuilder.build(DecodedWindow(startMs, null, null, tokens), 0)
     }
 
     override fun cancel() { cancelled.set(true) }

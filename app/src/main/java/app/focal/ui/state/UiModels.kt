@@ -270,9 +270,17 @@ data class RecordingUiState(
  * One word of a paragraph: chars [start, end) of [ParagraphUi.text]. [startMs]/[endMs] are its recorded
  * times (null when the word was changed by an edit or the note predates word times: never invented).
  * [doubtful] marks a low-confidence word (dotted underline; cleared by editing the word).
+ * [confident] marks an acoustically confident or user-confirmed word eligible as a whole-note spelling model.
  */
 @Immutable
-data class WordUi(val start: Int, val end: Int, val startMs: Long?, val endMs: Long?, val doubtful: Boolean)
+data class WordUi(
+    val start: Int,
+    val end: Int,
+    val startMs: Long?,
+    val endMs: Long?,
+    val doubtful: Boolean,
+    val confident: Boolean = !doubtful,
+)
 
 /**
  * A visible paragraph of a note. [words] cover its text; [exactTimes] is true when every word kept its time
@@ -341,12 +349,22 @@ data class ParagraphUi(
                 source.map { word ->
                     val start = at
                     at += word.text.length + 1
-                    WordUi(start, start + word.text.length, word.startMs, word.endMs, Doubt.isDoubtful(word))
+                    val doubtful = Doubt.isDoubtful(word)
+                    val conf = word.confidence
+                    val confident = !doubtful && (word.reviewed || conf == null ||
+                        conf >= app.focal.core.SpeechTuning.CONFIDENT_SPELLING_THRESHOLD)
+                    WordUi(start, start + word.text.length, word.startMs, word.endMs, doubtful, confident)
                 }
             } else {
                 val aligned = Alignment.align(source, paragraph.text)
                 if (paragraph.edited && paragraph.canRestore && !paragraph.open) reviewed = reviewWording(source, aligned)
-                aligned.map { WordUi(it.start, it.end, it.startMs, it.endMs, it.doubtful) }
+                aligned.map { item ->
+                    val src = item.sourceIndex?.let(source::get)
+                    val srcConf = src?.confidence
+                    val confident = !item.doubtful && (src == null || src.reviewed || srcConf == null ||
+                        srcConf >= app.focal.core.SpeechTuning.CONFIDENT_SPELLING_THRESHOLD)
+                    WordUi(item.start, item.end, item.startMs, item.endMs, item.doubtful, confident)
+                }
             }
             return ParagraphUi(
                 id = paragraph.id, revision = paragraph.revision, text = paragraph.text,

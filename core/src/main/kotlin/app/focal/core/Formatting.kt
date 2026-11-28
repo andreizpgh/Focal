@@ -7,11 +7,13 @@ data class FormatConfig(
     val longPauseMs: Long = SpeechTuning.LONG_PAUSE_MS,
     val minSentences: Int = SpeechTuning.PARAGRAPH_MIN_SENTENCES,
     val maxWords: Int = SpeechTuning.PARAGRAPH_MAX_WORDS,
+    val maxWordsPauseMs: Long = SpeechTuning.PARAGRAPH_MAX_WORDS_PAUSE_MS,
     val dedupeMs: Long = SpeechTuning.DEDUPE_MS,
     val minWordEndMs: Long = SpeechTuning.MIN_WORD_END_MS,
     val capWords: Int = SpeechTuning.PARAGRAPH_CAP_WORDS,
     val capLookbackWords: Int = SpeechTuning.PARAGRAPH_CAP_LOOKBACK_WORDS,
     val unpunctuatedMinWords: Int = SpeechTuning.UNPUNCTUATED_MIN_WORDS,
+    val smartSentenceBreaks: Boolean = true,
 ) {
     init {
         require(capWords >= 1 && capLookbackWords >= 0) { "A paragraph cap needs at least one word." }
@@ -63,12 +65,29 @@ object SeamRepair {
  * [FormatConfig.capWords] closes anyway, at the longest pause near its end ([capCut]).
  */
 object Paragraphs {
+    private const val MID_CLAUSE_ENDS = ",:;-–—"
+
+    internal fun isSentenceEnd(text: String, config: FormatConfig): Boolean =
+        if (config.smartSentenceBreaks) TextRules.sentenceEnd(text) else TextWords.endsSentence(text)
+
+    private fun endsMidClause(text: String): Boolean {
+        val bare = TextRules.stripClosers(text)
+        val last = bare.lastOrNull() ?: return false
+        if (last == ';' && TextWords.endsInGreek(bare)) return false
+        return last in MID_CLAUSE_ENDS || last == ';'
+    }
+
     /** A marked sentence boundary, or a long pause in a sufficiently long unpunctuated passage. */
     internal fun breaks(previous: Word, next: Word, sentences: Int, words: Int, config: FormatConfig): Boolean {
         val pause = next.startMs - previous.endMs
-        if (!TextWords.endsSentence(previous.text)) return words >= config.unpunctuatedMinWords && pause >= config.longPauseMs
-        return pause >= config.longPauseMs || (pause >= config.paragraphPauseMs && sentences >= config.minSentences) ||
-            words >= config.maxWords
+        val ends = isSentenceEnd(previous.text, config)
+        if (!ends) {
+            if (config.smartSentenceBreaks && endsMidClause(previous.text)) return false
+            return words >= config.unpunctuatedMinWords && pause >= config.longPauseMs
+        }
+        return pause >= config.longPauseMs ||
+            (pause >= config.paragraphPauseMs && sentences >= config.minSentences) ||
+            (words >= config.maxWords && pause >= config.maxWordsPauseMs)
     }
 
     /**
@@ -93,8 +112,7 @@ object Paragraphs {
         var sentences = 0
         for (j in 1 until words.size) {
             val previous = words[j - 1]
-            val end = TextWords.endsSentence(previous.text)
-            if (end) sentences++
+            if (isSentenceEnd(previous.text, config)) sentences++
             if (breaks(previous, words[j], sentences, j - start, config)) {
                 out += start until j
                 start = j
@@ -105,7 +123,7 @@ object Paragraphs {
                 val cut = start + capCut(j - start, config.capLookbackWords) { words[start + it] }
                 out += start until cut
                 start = cut
-                sentences = (cut until j).count { TextWords.endsSentence(words[it].text) }
+                sentences = (cut until j).count { isSentenceEnd(words[it].text, config) }
             }
         }
         if (start < words.size) out += start until words.size
@@ -266,7 +284,7 @@ class TranscriptAssembler(
     openParagraph: List<Word> = emptyList(),
 ) {
     private val open = openParagraph.toMutableList()
-    private var sentences = openParagraph.dropLast(1).count { TextWords.endsSentence(it.text) }
+    private var sentences = openParagraph.dropLast(1).count { Paragraphs.isSentenceEnd(it.text, config) }
 
     /**
      * The result of one window. [paragraphs] is empty when nothing changed. Otherwise its first entry
@@ -293,7 +311,7 @@ class TranscriptAssembler(
         for (word in fresh) {
             if (open.isNotEmpty()) {
                 val previous = open.last()
-                if (TextWords.endsSentence(previous.text)) sentences++
+                if (Paragraphs.isSentenceEnd(previous.text, config)) sentences++
                 if (Paragraphs.breaks(previous, word, sentences, open.size, config)) {
                     result += open.toList()
                     open.clear()
@@ -307,7 +325,7 @@ class TranscriptAssembler(
                 val carried = open.subList(cut, open.size).toList()
                 open.clear()
                 open += carried
-                sentences = carried.count { TextWords.endsSentence(it.text) }
+                sentences = carried.count { Paragraphs.isSentenceEnd(it.text, config) }
             }
             open += word
         }

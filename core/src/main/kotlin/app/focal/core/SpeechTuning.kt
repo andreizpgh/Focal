@@ -15,6 +15,10 @@ object SpeechTuning {
     // Segmenter: a window is cut at the first pause once it holds MIN audio, and hard-cut by MAX.
     const val MIN_WINDOW_MS = 6_000L
     const val MAX_WINDOW_MS = 20_000L
+    /** Shorter maximum window on <= 6 GB RAM phones: cuts Conformer attention peak memory and Finish -> ready latency. */
+    const val LEAN_MAX_WINDOW_MS = 15_000L
+    /** Synthetic pure-silence lead-in prepended to windows with no real left context (2 x 80 ms Conformer frames). */
+    const val START_PAD_MS = 160L
     /** A non-speech run this long is a pause; the cut lands half of it into the pause. */
     const val PAUSE_MS = 500L
     /** Hard cuts only: each neighbour reaches half of this across the cut. */
@@ -66,7 +70,9 @@ object SpeechTuning {
     /** Provisional. */
     const val PARAGRAPH_MIN_SENTENCES = 2
     /** Provisional: a paragraph closes at the first sentence end once it holds this many words (some six lines on a phone). */
-    const val PARAGRAPH_MAX_WORDS = 40
+    const val PARAGRAPH_MAX_WORDS = 48
+    /** Minimum natural breath pause required when closing a paragraph solely because it reached [PARAGRAPH_MAX_WORDS]. */
+    const val PARAGRAPH_MAX_WORDS_PAUSE_MS = 500L
     /**
      * A paragraph that reaches this many words without closing at a sentence end closes anyway (speech the
      * recognizer did not punctuate), so no paragraph grows without bound.
@@ -85,6 +91,8 @@ object SpeechTuning {
     // Doubtful words (provisional GO): min content-token probability below the threshold.
     const val DOUBT_ENABLED = true
     const val DOUBT_THRESHOLD = 0.5
+    /** Minimum token confidence for a word in the note to serve as a whole-note spelling suggestion in Review. */
+    const val CONFIDENT_SPELLING_THRESHOLD = 0.75
 
     // Ephemeral live tail preview (in-memory only while recording with app visible; never alters committed windows).
     /** Minimum durable audio in the open window before the first live preview runs while speaking continuously. */
@@ -97,6 +105,12 @@ object SpeechTuning {
     const val LIVE_PREVIEW_STEP_MS = 2_000L
     /** Additional durable audio required before triggering an early pause-boundary refresh. */
     const val LIVE_PREVIEW_PAUSE_STEP_MS = 600L
+    /** Sliding acoustic window decoded for live preview once an open window grows long, avoiding O(N^2) re-decoding. */
+    const val LIVE_PREVIEW_TAIL_WINDOW_MS = 7_500L
+    /** Leading margin trimmed from a sliding preview crop so words cut mid-syllable at the crop start are ignored. */
+    const val LIVE_PREVIEW_CROP_MARGIN_MS = 400L
+    /** Minimum wall-clock multiplier over the previous preview decode duration (~25% max worker duty cycle). */
+    const val LIVE_PREVIEW_DUTY_MULTIPLIER = 4L
     /** Minimum detected speech in the open window so Parakeet Ultra has enough context for language lock. */
     const val LIVE_PREVIEW_MIN_SPEECH_MS = 1_100L
     /** Shorter minimum detected speech when the speaker has already paused after a short phrase. */

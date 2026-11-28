@@ -65,6 +65,35 @@ class ReadingChoicesTest {
         val saved = reviewWording(source, Alignment.align(source, "Вчера ждали Семёна дома."))
         assertEquals(listOf(ReviewWording("семен", "Семёна")), saved)
     }
+
+    @Test fun wholeNoteConfidentNearbySpellingsFindDistantProperNounsAndSkipUnconfidentOnes() {
+        fun buildPara(id: Long, tokens: List<Triple<String, Boolean, Boolean>>): ParagraphUi {
+            val text = tokens.joinToString(" ") { it.first }
+            var off = 0
+            val w = tokens.map { (tok, doubt, conf) ->
+                val s = off
+                off += tok.length + 1
+                WordUi(s, off - 1, null, null, doubtful = doubt, confident = conf)
+            }
+            return paragraph(id, text).copy(words = w)
+        }
+        val p1 = buildPara(1, listOf(
+            Triple("Массив", false, true),
+            Triple("Винсен,", true, false), // doubtful target
+            Triple("рядом", false, true),
+            Triple("Винсан", false, false), // not doubtful, but low confidence (< 0.75) -> skipped!
+        ))
+        val p4 = buildPara(4, listOf(
+            Triple("Позже", false, true),
+            Triple("покорили", false, true),
+            Triple("пик", false, true),
+            Triple("Винсон.", false, true), // distant paragraph, confident!
+        ))
+        val filler = paragraph(2, "Обычный абзац без совпадений.")
+        val filler2 = paragraph(3, "Ещё один длинный промежуточный абзац.")
+        val suggestions = nearbySpellings(listOf(p1, filler, filler2, p4), p1.unclearSpans().single())
+        assertEquals(listOf("Винсон"), suggestions)
+    }
 }
 
 class FindStateTest {

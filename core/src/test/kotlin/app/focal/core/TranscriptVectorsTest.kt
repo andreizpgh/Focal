@@ -24,8 +24,10 @@ class TranscriptVectorsTest {
         dedupeMs = constants["DEDUPE_MS"].long(),
         minWordEndMs = constants["MIN_WORD_END_MS"].long(),
         capWords = constants["CAP_WORDS"].long().toInt(),
-        // These vectors predate pause-only breaks on unpunctuated passages.
+        // These vectors predate pause-only breaks on unpunctuated passages and smart abbreviation/breath rules.
+        maxWordsPauseMs = 0L,
         unpunctuatedMinWords = Int.MAX_VALUE,
+        smartSentenceBreaks = false,
         capLookbackWords = constants["CAP_LOOKBACK_WORDS"].long().toInt(),
     )
 
@@ -36,8 +38,9 @@ class TranscriptVectorsTest {
         // them. Everything else is what ships.
         val shipped = FormatConfig().copy(
             paragraphPauseMs = format.paragraphPauseMs, longPauseMs = format.longPauseMs,
-            maxWords = format.maxWords, capWords = format.capWords,
-            unpunctuatedMinWords = format.unpunctuatedMinWords,
+            maxWords = format.maxWords, maxWordsPauseMs = format.maxWordsPauseMs,
+            capWords = format.capWords, unpunctuatedMinWords = format.unpunctuatedMinWords,
+            smartSentenceBreaks = format.smartSentenceBreaks,
         )
         assertEquals(shipped, format)
         assertEquals(2 * SpeechTuning.PARAGRAPH_MAX_WORDS, SpeechTuning.PARAGRAPH_CAP_WORDS)

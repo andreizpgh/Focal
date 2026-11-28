@@ -576,8 +576,14 @@ class NoteStore(context: Context) : SQLiteOpenHelper(context, "focal.db", null, 
                 "SELECT count(*) FROM paragraphs WHERE note_id=? AND hidden=0 AND trim(text)!=''",
                 arrayOf(noteId),
             ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+            val hasHiddenSpeech = rawQuery(
+                "SELECT count(*) FROM windows WHERE note_id=? AND trim(COALESCE(raw_text,''))!=''",
+                arrayOf(noteId),
+            ).use { if (it.moveToFirst()) it.getInt(0) > 0 else false }
             val emptyFinished = !legacy && failedWindows == 0 && visibleCount == 0
-            if (emptyFinished && discardShortMs > 0L && duration < discardShortMs) {
+            // Never permanently erase a short recording whose recognizer emitted hidden words (e.g. a quiet "no"):
+            // let it move to Trash with Undo (when trashEmpty) or stay playable instead of destroying audio.pcm.
+            if (emptyFinished && !hasHiddenSpeech && discardShortMs > 0L && duration < discardShortMs) {
                 eraseNoteRows(noteId)
                 return@transaction CompleteResult.DELETED_SHORT
             }

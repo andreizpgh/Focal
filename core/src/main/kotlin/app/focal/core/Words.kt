@@ -55,7 +55,14 @@ object WordBuilder {
 
     fun build(window: DecodedWindow, windowIndex: Int, minWordEndMs: Long = SpeechTuning.MIN_WORD_END_MS): List<Word> {
         val all = window.tokens
-        val texts = all.map { it.text.replace('▁', ' ') }
+        val texts = all.mapTo(ArrayList(all.size)) { it.text.replace('▁', ' ') }
+        // Parakeet Ultra's vocabulary contains every Greek letter except word-final sigma 'ς' (U+03C2),
+        // emitting `<unk>` at the end of ~35% of Greek words while raw tokens in SQLite stay untouched.
+        for (k in 1 until texts.size) {
+            if (texts[k] == "<unk>" && endsInGreekLetter(texts[k - 1]) && !continuesGreekWord(texts, k + 1)) {
+                texts[k] = "ς"
+            }
+        }
         val special = texts.map { SPECIAL.matches(it.trim()) }
         val logProbs = all.mapTo(ArrayList()) { it.logProb }
         val unknown = BooleanArray(all.size)
@@ -109,6 +116,16 @@ object WordBuilder {
         while (rest.isEmpty() && k < pieces.size && !pieces[k].startsWith(' ')) rest = pieces[k++]
         return !(rest.isNotEmpty() && rest[0] in ATTACH_LEFT)
     }
+
+    private fun isGreekLetter(c: Char): Boolean =
+        c.isLetter() && (c in '\u0370'..'\u03ff' || c in '\u1f00'..'\u1fff')
+
+    private fun endsInGreekLetter(piece: String): Boolean =
+        piece.trimEnd(' ').lastOrNull()?.let(::isGreekLetter) == true
+
+    private fun continuesGreekWord(pieces: List<String>, nextIndex: Int): Boolean =
+        nextIndex < pieces.size && !pieces[nextIndex].startsWith(' ') &&
+            pieces[nextIndex].firstOrNull()?.let(::isGreekLetter) == true
 }
 
 /** Joins windows into one word sequence using their keep filters and the overlap duplicate guard. */
