@@ -5,6 +5,44 @@ All notable changes to Focal are listed here. The format follows
 [Semantic Versioning](https://semver.org/). Releases through 0.5.7 were testing
 pre-releases; 1.0.0 is the first stable release.
 
+## [1.0.1] - 2026-11-29
+
+### Changed
+
+- **Quiet-speech conditioning and onset padding (`AudioConditioning`).** Windows
+  with speech crest (`P90 / P15 >= 2.1`) receive decode-only DC removal and
+  constant-gain normalization before Parakeet Ultra inference; start and
+  post-break windows prepend 160 ms of silence with returned token timestamps
+  shifted back; Silero VAD runs on a causal DC-blocked, noise-floor-crested
+  sample copy; and silent-window skips check AC-coupled peak rather than raw DC
+  offset. Saved `audio.pcm` and raw recognizer output stay untouched.
+- **Formatting and in-note review candidates.** `Paragraphs`,
+  `TranscriptAssembler`, and title derivation recognize common Cyrillic and
+  European abbreviations (`г.`, `ул.`, `тыс.`, etc.), require a 0.5 s pause
+  before closing a 48-word paragraph, and never break right after mid-clause
+  punctuation. **Review** scans confident (`>= 0.75`) spellings across the whole
+  note with Damerau-Levenshtein transpositions, `ё`/`е` and `ş,ţ`/`ș,ț`
+  equivalence, and proper-noun case preservation.
+- **Midrange RAM, thermal, and 90 Hz GPU footprint.** Disabled ONNX Runtime
+  worker busy-spinning (`allow_spinning=0`), disabled weight pre-packing on
+  phones with ≤ 6 GB RAM (`disable_prepacking=1`) alongside a 15 s window cap,
+  added GKI `cpu_capacity` fallback when SELinux hides `cpufreq`, bounded live
+  preview to a 7.5 s sliding tail within a 25% worker duty cycle, replaced
+  `NineBars` live `BlurEffect` `RenderNode`s with cached `ALPHA_8` sprites, and
+  gated `TextRegion` offscreen compositing to active fades. On a 6 GB POCO M4
+  Pro, peak `Graphics` memory dropped from 188 MB to 95.4 MB, steady decode PSS
+  from 986–1,077 MB to 842–877 MB, and 90 Hz frame `p95 / p99` from 40 / 57 ms
+  to 27 / 36 ms.
+
+### Fixed
+
+- **Greek word-final sigma (`ς`).** `WordBuilder` restores word-final `ς`
+  (`U+03C2`, absent from Parakeet Ultra's token table and emitted as `<unk>`)
+  after a Greek letter without altering stored `windows.tokens`.
+- **Short recordings with hidden speech.** Recordings under 2 seconds whose
+  decode produced hidden low-VAD words move to Trash with **Undo** instead of
+  erasing `audio.pcm` immediately.
+
 ## [1.0.0] - 2026-11-25
 
 ### Added
@@ -691,6 +729,7 @@ recovery of interrupted recordings.
 First public alpha: background recording and local transcription with the
 bundled Whisper Base model.
 
+[1.0.1]: https://github.com/andreizpgh/Focal/releases/tag/v1.0.1
 [1.0.0]: https://github.com/andreizpgh/Focal/releases/tag/v1.0.0
 [0.5.7]: https://github.com/andreizpgh/Focal/releases/tag/v0.5.7
 [0.5.6]: https://github.com/andreizpgh/Focal/releases/tag/v0.5.6

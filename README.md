@@ -3,11 +3,11 @@
   <h1>Focal</h1>
   <p>Offline voice notes for Android.</p>
   <p>
-    <strong><a href="https://github.com/andreizpgh/Focal/releases/download/v1.0.0/Focal-1.0.0.apk">Download Focal 1.0.0</a></strong>
+    <strong><a href="https://github.com/andreizpgh/Focal/releases/download/v1.0.1/Focal-1.0.1.apk">Download Focal 1.0.1</a></strong>
     &nbsp;·&nbsp;
     <a href="docs/install.md">Install guide</a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/andreizpgh/Focal/releases/tag/v1.0.0">Release notes</a>
+    <a href="https://github.com/andreizpgh/Focal/releases/tag/v1.0.1">Release notes</a>
   </p>
   <sub>Android 8.0+ · ARM64 · ~0.7 GB · No internet permission</sub>
 </div>
@@ -36,7 +36,7 @@ Tap **Record** and start talking. Text appears in paragraphs after each pause wh
 
 ### Status
 
-Focal 1.0.0 installs directly over 0.3.2–0.5.7 and migrates notes from Alpha 2–9. Unit tests, lint, Android 16 emulator suites (with the bundled model), and an initial physical-device check on a 6 GB POCO M4 Pro (Android 13 / HyperOS, ONNX CPU arena off) are recorded in [testing](docs/testing.md). Long 60-minute screen-off battery/thermal runs, Android 14–16 phone checks, and quantitative multi-device dictation scoring remain open in the [phone checklist](docs/testing.md#phone-validation). Check important transcripts against the original audio.
+Focal 1.0.1 installs directly over 0.3.2–1.0.0 and migrates notes from Alpha 2–9. Unit tests, lint, Android 16 emulator suites (with the bundled model), and physical-device checks on a 6 GB POCO M4 Pro (Android 13 / HyperOS) are recorded in [testing](docs/testing.md). Long 60-minute screen-off battery/thermal runs, Android 14–16 phone checks, and quantitative multi-device dictation scoring remain open in the [phone checklist](docs/testing.md#phone-validation). Check important transcripts against the original audio.
 
 ---
 

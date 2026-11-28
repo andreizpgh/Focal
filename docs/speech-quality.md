@@ -4,7 +4,7 @@ Focal's speech measurements cover short read speech, continuous public
 recordings and a Russian classroom dictation. Recognition quality was measured
 on a desktop host and Android emulator. Long-run physical phone battery/thermal
 profiling, multi-device phone WER, and human proofreading time remain open
-(see [testing](testing.md#100)).
+(see [testing](testing.md#101)).
 
 ## What Focal runs
 
@@ -136,20 +136,31 @@ DEV variant had 91 word errors against 50 for the normal one. Silero can classif
 quiet room noise as speech, in which case no pause qualifies and windows run to
 the 20-second cap.
 
-**What the app does:** the shipped segmenter is the last row, with changes made
-after a review of the experiment and not measured end to end:
+**What the app does:** the shipped segmenter is the last row, with targeted
+refinements around quiet speech and window boundaries:
 
-- 250 ms of pause audio is decoded before each pause-cut window, to protect word
-  onsets.
+- 250 ms of pause audio is decoded before each pause-cut window, and 160 ms of
+  pure silence (two 80 ms Conformer frames) is prepended before windows at the
+  start of a recording or after a pause break, shifting returned token times
+  back so saved `audio.pcm` alignments stay exact.
+- Silero VAD receives a causal DC-blocked, noise-floor-crested envelope copy of
+  each 512-sample frame, and Parakeet Ultra receives a DC-removed, constant-gain
+  normalized copy when speech crest (`P90 / P15 >= 2.1`) sits below target level,
+  leaving saved `audio.pcm` and stationary noise untouched.
 - The duplicate guard at hard cuts is 480 ms instead of 300 ms.
-- Windows shorter than 200 ms or with a peak below −60 dBFS are recorded as silent
-  without decoding.
+- Windows shorter than 200 ms or with an AC-coupled peak below −60 dBFS are
+  recorded as silent without decoding.
 - A result of one or two words from a window in which the VAD heard no speech is
-  stored but not shown.
+  stored but not shown; short finished recordings with hidden words move to
+  Trash with Undo instead of erasing `audio.pcm`.
+- Parakeet Ultra's vocabulary lacks Greek word-final sigma (`ς`, U+03C2) and
+  emits `<unk>`; `WordBuilder` restores word-final `ς` after a Greek letter while
+  keeping stored `windows.tokens` unchanged.
 
-A 15-second cap scored as well as 20 seconds or better; 20 was kept for fewer
-seams. If Silero cannot be loaded, a relative-energy detector takes over (more
-errors in the table above, but no model needed).
+A 15-second cap scored as well as 20 seconds or better; phones with 6 GB of RAM
+or less use 15 seconds to cap Conformer attention memory, while roomier devices
+use 20 seconds for fewer seams. If Silero cannot be loaded, a relative-energy
+detector takes over (more errors in the table above, but no model needed).
 ([Summary data](benchmarks/2026-11-05-pipeline/summary.json).)
 
 ## Doubtful words
@@ -249,13 +260,14 @@ research candidate for review suggestions.
 - **Paragraphs (provisional).** Timed gaps run about 0.3–0.5 seconds longer
   than acoustic silence. In normal streams, 22 of 70 short acoustic gaps
   measured at least 1.5 seconds. Earlier thresholds left ordinary phone
-  dictation in one block. The formatter breaks at a sentence end after
-  3 seconds, after 1.5 seconds once two sentences have accumulated, or after
-  40 words. An unpunctuated passage can break after 12 words at a 3-second
-  pause. At 80 words it breaks at the longest recent pause. Readers can press
-  Enter to split or Backspace at paragraph start to join while editing in place.
-  The multilingual benchmark compares these automatic breaks to authored
-  paragraphs in publisher readings.
+  dictation in one block. The formatter breaks at a non-abbreviation sentence
+  end after 3 seconds, after 1.5 seconds once two sentences have accumulated,
+  or after 48 words with at least a 0.5-second breath pause (never after a
+  mid-clause comma, colon, semicolon or dash). An unpunctuated
+  passage can break after 12 words at a 3-second pause. At 96 words it breaks at
+  the longest recent pause. Readers can press Enter to split or Backspace at
+  paragraph start to join while editing in place. The multilingual benchmark
+  compares these automatic breaks to authored paragraphs in publisher readings.
 - **Title.** The first sentence, extended by the next if it is shorter than 12
   characters, at most 36 characters. A longer first sentence is shortened to
   whole words at a clause, never to a dangling function word, and carries no
@@ -277,11 +289,15 @@ For comparison, Marmalade reports (vendor figures, English, Pixel 8a, four
 threads) a decode real-time factor of 0.078, about 1.3 GB peak RSS and a 4.5 s
 load.
 
-**What the app does:** windows are capped at 20 seconds of owned audio, which also
-caps decoder memory. The recognizer uses as many threads as the phone has
-performance cores, at most four, and two under battery saver or thermal pressure.
-The arena is off on phones with 6 GB of RAM or less. None of this is validated on
-a phone.
+**What the app does:** windows are capped at 20 seconds of owned audio (15 seconds
+on phones with 6 GB of RAM or less), and live preview decodes a bounded 7.5-second
+sliding tail within a 25% worker duty-cycle budget. The recognizer uses as many
+threads as the phone has performance cores (via `cpufreq` or GKI `cpu_capacity`),
+at most four, and two under battery saver or thermal pressure, with ONNX Runtime
+worker busy-spinning disabled (`allow_spinning=0`). On phones with 6 GB of RAM or
+less, both the CPU memory arena and weight pre-packing (`disable_prepacking=1`)
+are disabled to save ~300 MiB of resident RAM. Multi-device phone battery and
+thermal validation remain open (see [testing](testing.md#phone-validation)).
 
 ## Automatic correction is disabled
 
@@ -356,7 +372,9 @@ no invented names, numbers or dates.
   hold only a few words, can come out in the wrong language.
 - Quiet speech is the largest error source and can be missed entirely.
 - Paragraph thresholds and the doubtful-word threshold are provisional.
-- Nothing has been measured on a phone: speed, memory, heat and battery are open
+- Launch, memory, 90 Hz frame timing, and short-run heat have been measured on
+  one 6 GB phone; 60-minute unplugged battery/thermal runs, Android 14–16
+  phones, and spontaneous phone WER remain open
   (see [testing](testing.md#phone-validation)).
 
 ## Re-running the regression check

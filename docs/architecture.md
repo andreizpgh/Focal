@@ -95,8 +95,9 @@ the same note at once.
 
 `WindowFeed` reads the synced file up to its durable length and feeds the core
 `Segmenter`. Silero VAD v4 (through the bridge) decides speech for every
-consecutive 512-sample window with sherpa-onnx's hysteresis: threshold 0.5, 1,600
-samples of speech to start, 800 of silence to end. If the VAD cannot load, a
+consecutive 512-sample window on a causal DC-blocked, noise-floor-crested copy of
+the samples (`AudioConditioning`), with sherpa-onnx's hysteresis: threshold 0.5,
+1,600 samples of speech to start, 800 of silence to end. If the VAD cannot load, a
 relative-energy detector takes over: a 20 ms frame is quiet when its energy is at
 most 1% of the mean over the last 10 seconds.
 
@@ -104,18 +105,26 @@ The cut rule works on 10 ms slots:
 
 - Once a window holds 6 seconds, it closes 250 ms into the first pause of at least
   500 ms.
-- If no pause qualifies by 20 seconds, it is hard-cut at the center of the longest
-  quiet run (at least 60 ms) between 6 and 20 seconds, or else at the lowest
-  five-frame energy. Hard-cut neighbors overlap by 0.5 s on each side; a word
-  belongs to the window that holds its midpoint, and a repeated word starting
-  within 480 ms is dropped.
+- If no pause qualifies by 20 seconds (15 seconds on phones with 6 GB of RAM or
+  less), it is hard-cut at the center of the longest quiet run (at least 60 ms)
+  between 6 seconds and that cap, or else at the lowest five-frame energy.
+  Hard-cut neighbors overlap by 0.5 s on each side; a word belongs to the window
+  that holds its midpoint, and a repeated word starting within 480 ms is dropped.
 - A pause-cut window is decoded with 250 ms of pause audio before it and 1 second
-  of right context after it. Words in the right context belong to the next window.
+  of right context after it. Windows at the start of a recording or after a pause
+  break prepend 160 ms of silence (two 80 ms Conformer frames) and shift returned
+  token times back so saved PCM alignments stay exact. Words in the right context
+  belong to the next window.
+- Quiet windows with speech crest (`P90 / P15 >= 2.1`) receive DC removal and
+  constant-gain normalization before decoding; saved `audio.pcm` and stationary
+  noise are untouched.
 - Pause and Finish close the open window at the exact position.
 
-A window that owns less than 200 ms of audio, or whose peak is below −60 dBFS, is
-stored as silent and not decoded. When the VAD heard no speech in a window, a
-result of up to two words is stored but hidden.
+A window that owns less than 200 ms of audio, or whose AC-coupled peak is below
+−60 dBFS, is stored as silent and not decoded. When the VAD heard no speech in a
+window, a result of up to two words is stored but hidden; short finished
+recordings with hidden words move to Trash for Undo rather than erasing
+`audio.pcm`.
 
 Every window plan is persisted, as the segmenter's checkpoint, before it is
 decoded. After process death, segmentation resumes after the last persisted
@@ -148,15 +157,19 @@ It loads the recognizer right after capture starts, so the first window does not
 wait for it, and never blocks capture while loading.
 
 - **Threads** are fixed when the recognizer is created: as many as the phone has
-  performance cores (cores outside the slowest cluster), at most four, and at
-  most two under battery saver or a thermal status of moderate or worse. Under
-  that pressure the worker also pauses for a quarter of each decode's time
-  (150 ms to 3 s) between windows.
+  performance cores (cores outside the slowest cluster, from `cpufreq` or GKI
+  `cpu_capacity`), at most four, and at most two under battery saver or a thermal
+  status of moderate or worse. Under that pressure the worker also pauses for a
+  quarter of each decode's time (150 ms to 3 s) between windows. Ephemeral live
+  preview decodes at most the trailing 7.5 seconds of an open window within a 25%
+  worker duty cycle and pauses at light thermal status or battery saver.
 - **Severe heat:** at a thermal status of severe or worse (Android 10 and later),
   the worker stops decoding and checks again every 3 seconds. Recording goes on;
   windows stay pending and the text catches up once the phone cools.
-- **Memory arena:** ONNX Runtime's CPU arena is off on phones with 6 GB of RAM or
-  less, through a session config file in no-backup storage.
+- **Session config:** ONNX Runtime worker busy-spinning is disabled
+  (`allow_spinning=0`). On phones with 6 GB of RAM or less, both the CPU memory
+  arena and weight pre-packing (`disable_prepacking=1`) are off through a session
+  config file in no-backup storage.
 - **Failures:** if the model cannot load, recording continues and windows stay
   pending. Each decode counts an attempt before it starts; a window that fails
   twice is marked failed, and two consecutive failing windows drop the
@@ -256,16 +269,20 @@ would change any word's letters or digits is dropped.
 
 - **Words** come from tokens: a word starts at a token with a leading space;
   closing punctuation attaches to the word before it and never sets the word's end
-  time. `<unk>` tokens are dropped (inside a word they mark it doubtful).
+  time. `<unk>` tokens are dropped (inside a word they mark it doubtful; after a
+  Greek letter at the end of a word, `WordBuilder` restores word-final `ς`, which
+  is absent from the model's vocabulary, while stored `windows.tokens` stay
+  unchanged).
 - **Seams.** At a window seam with a pause under 0.8 s, a period before a lowercase
   continuation is removed, unless it ends an abbreviation, initial or number. Case
   is never changed.
-- **Sentences and paragraphs.** Paragraphs close at a sentence end after 3 seconds,
-  after 1.5 seconds once they hold two sentences, or once they hold 40 words.
-  Unpunctuated passages can close after 12 words at a 3-second pause. At 80 words
-  the formatter chooses the longest recent pause. The formatter does not insert
-  guessed commas or periods. The last paragraph stays open during transcription.
-  Incremental assembly and batch formatting use the same rules.
+- **Sentences and paragraphs.** Paragraphs close at a non-abbreviation sentence
+  end after 3 seconds, after 1.5 seconds once they hold two sentences, or after 48
+  words at a 0.5-second pause (never after a mid-clause comma, colon, semicolon or
+  dash). Unpunctuated passages can close after 12 words at a 3-second pause. At 96
+  words the formatter chooses the longest recent pause. The formatter does not
+  insert guessed commas or periods. The last paragraph stays open during
+  transcription. Incremental assembly and batch formatting use the same rules.
 - **Title**: the first sentence (extended if shorter than 12 characters), at most
   36 characters. A longer sentence is shortened to whole words: to the last
   clause that fills at least half of the room, and never left on a function word

@@ -127,6 +127,52 @@ to end, so before publishing a release is checked on emulators in three parts:
 
 ## What has been verified
 
+### 1.0.1
+
+- **JVM, lint, and script checks:** `:core:test` (76 tests), `:app:testDebugUnitTest`
+  (253 tests), `:app:lintDebug` (0 errors), `:app:compileDebugAndroidTestKotlin`,
+  and `python3 -m unittest discover -s scripts/tests` (60 tests) pass.
+- **Physical phone — POCO M4 Pro (`2201117PG`, Android 13 / API 33, HyperOS OS1.0,
+  1080 × 2400 at 440 dpi, 90 Hz, 5.86 GB RAM / ONNX CPU arena + prepacking off):**
+  measured on the signed debug-keystore ARM64 QA APK (`700,648,070` bytes, 16 KB
+  aligned, `minifyReleaseWithR8`, `verifyReleaseAbis`, identical Kotlin/native
+  code prior to the `1.0.1` / `versionCode 24` bump and documentation update)
+  installed in place over `0.5.7` with `RECORD_AUDIO` and `POST_NOTIFICATIONS`
+  preserved.
+  - **Launch & security:** cold `MainActivity` start (`am start -W`, 3 runs right
+    after install / `dexopt=verify`) 458 / 405 / 381 ms `TotalTime` (462 / 409 /
+    387 ms `WaitTime`); warm `SettingsActivity` (`APPLICATION_PREFERENCES`) 172 ms
+    in a separate `FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS` task; hot return to
+    `MainActivity` 54 ms; external launch of non-exported `ShortcutActivity` from
+    `adb shell` (UID 2000) rejected with `SecurityException: Permission Denial`.
+  - **Memory & foreground service (169.7 s live RU/EN dictation, 6 s polling):**
+    pre-record idle `TOTAL PSS` 45.3 MB (`Native Heap` 19.2 MB, `Graphics` 4.4 MB;
+    post-launch 1-Activity idle 74.3 MB PSS) → steady decoding plateau
+    841.9–876.7 MB PSS (down from 986–1,077 MB in `1.0.0`) and peak 1,011.4 MB
+    PSS / 1,114.5 MB RSS (`Native Heap` 886.8 MB, `Graphics` 95.4 MB — down from
+    1,179 MB PSS and 188 MB `Graphics` after disabling ONNX weight pre-packing,
+    capping ≤ 6 GB windows at 15 s, and replacing live `BlurEffect` `RenderNode`s
+    with cached `ALPHA_8` sprites) → 16 s after `Finish`, `Native Heap` returned
+    to 53.3 MB (`TOTAL PSS` 204.8 MB, `Graphics` 88.3 MB). `RecordingService`
+    exited cleanly on `Finish` with zero lingering services.
+  - **Frame timing & heat:** `dumpsys gfxinfo app.focal` across 14,764 frames
+    (post-reset, 90 Hz / 11.1 ms budget) lowered frame percentiles from
+    27 / 36 / 40 / 57 ms (`1.0.0`) to 22 / 26 / 27 / 36 ms for 50th / 90th / 95th /
+    99th (GPU 16 / 18 / 19 / 21 ms; 75.9% missed the strict 11.1 ms single-vsync
+    deadline as Mali-G57 MC2 paced active scene drawing near 2-vsync ~45 fps). On
+    AC power (88–89%), CPU rose from 32.6 °C to 65.1 °C peak and cooled to 36.0 °C
+    within 16 s after `Finish` (skin 30.1 → 37.3 °C peak, battery 28.9 → 31.1 °C;
+    compare `1.0.0`'s ~5 min run at 39% AC fast-charge: CPU 34.1 → 72.4 °C, skin
+    33.0 → 41.8 °C), with `Thermal Status: 0` across all 26 live samples. Zero
+    crashes, ANRs, OOMs, or `Focal`/`EngineGuard`/`ORTException` errors in `logcat`.
+  - **Still pending on phone:** 60-minute screen-off unplugged recording, battery
+    drain, call/other-app mic interruption, Android 14–16 FGS limits / predictive
+    back / Live Updates, TalkBack/Switch Access, second phone (> 6 GB RAM with ONNX
+    arena on), and quantitative RU/EN WER scoring.
+- **Release build & verification:** Verified with `scripts/release.py --stable`
+  (v2/v3 signing certificate `3e407a18…a3bc`, 16 KB alignment, `arm64-v8a` only,
+  all 5 locked model files byte for byte) and full-history Gitleaks scan (0 leaks).
+
 ### 1.0.0
 
 - **JVM, lint, and script checks:** `:core:test` (69 tests), `:app:testDebugUnitTest`
@@ -536,8 +582,8 @@ temperature before each run.
 - [ ] Short replies ("Да", "No", "Oui") alone and between longer sentences: is
       the language right?
 - [ ] Quiet speech, a distant phone and a noisy room.
-- [ ] Paragraph breaks on real dictation: too many, too few? (Thresholds 2.0 s
-      and 3.5 s are provisional.)
+- [ ] Paragraph breaks on real dictation: too many, too few? (Thresholds 1.5 s
+      and 3.0 s are provisional.)
 - [ ] Doubtful-word underlines: what share mark real errors?
 
 **Interface**

@@ -2,7 +2,7 @@
 
 Focal stores original PCM audio, raw recognizer tokens, and edited text separately. Parakeet Ultra INT8 produces every transcript offline. Every other language, punctuation, or re-decoding model listed below ran in standalone evaluation scripts outside the APK (raw JSON outputs and harnesses are archived in Git at tag `v0.4.0`, commit `cd859d6`).
 
-## Current app behavior (1.0.0)
+## Current app behavior (1.0.1)
 
 - **Editing and review.** Tapping any word opens inline editing with **Listen** and **Done** right above the keyboard. Tapping **Review · N** (or an underlined word) steps through low-confidence spans with **Listen**, one-tap suggestions (nearby spellings, earlier edits in the same note, and Android's offline system spell-checker for misspelled non-words), and undoable **Keep** / **Next** / **Done**.
 - **Playback.** The player supports 0.5× to 2× speed in 0.25× steps (tap menu or press-and-drag), word-boundary scrubber snapping (`SeekSnap`) with clickless fade-in on seek, and spoken-word highlighting across both untouched and edited paragraphs.
@@ -21,11 +21,11 @@ Word-error counts measure whole-recording word edit distance against a frozen re
 | First-pass single-token alternatives | Strict filtering added 19 options across 343 underlines (4 helpful, 12 tied, 3 harmful); even an oracle over the full pool helped on 16 / 343. | Not shipped. Single subword forks rarely form complete words. ([First-pass study](benchmarks/2026-11-21-first-pass/README.md)) |
 | Full word continuations (TDT decoder branching) | Following top-3 branches from uncertain pieces (+73 ms median/window, 0 MB extra weights) put a helpful spelling in the pool at 52 / 343 spans (42 in top-2), but strict 1-best gave 23 helpful / 97 tied / 25 harmful, and a small ranker gave 3 helpful / 9 tied / 3 harmful. | Experimental. Not safe for auto-selection; worth revisiting only as human-picked chips in Review. ([Word continuations](benchmarks/2026-11-21-word-continuations/README.md)) |
 
-All experiment timings above come from desktop CPUs or x86-64 Android emulators. Initial ARM phone launch, memory, frame-timing, and short-run thermal measurements are in [testing](testing.md#100); long-duration battery, thermal throttling, and spontaneous phone WER remain open.
+All experiment timings above come from desktop CPUs or x86-64 Android emulators. Initial ARM phone launch, memory, frame-timing, and short-run thermal measurements are in [testing](testing.md#101); long-duration battery, thermal throttling, and spontaneous phone WER remain open.
 
 ## Open questions for future work
 
 1. **Human proofreading time.** Compare inline review against plain editing on unfamiliar spontaneous speech to measure actual seconds saved and error rates ([reader protocol](benchmarks/2026-11-19-multilingual/method.md#reader-timing)).
-2. **Quiet speech and underline recall.** Quiet audio is the largest single error source (91 vs 50 errors on FLEURS DEV). Evaluate decode-only gain normalization on quiet windows and revisit underline calibration above 18.6% recall.
+2. **Quiet speech and underline recall.** Quiet audio remains the largest single error source on FLEURS DEV. Decode-only speech-crested gain normalization and 160 ms onset padding shipped in 1.0.1; spontaneous phone quiet-speech WER and underline calibration above 18.6% recall remain open.
 3. **Human-picked acoustic suggestions.** Test top-2 TDT word continuations strictly as optional chips filtered for valid spellings, rather than automated picks.
 4. **Midrange ARM phone profiling (≤ 6 GB RAM).** Measure cold install, capture + decode RSS, thermal throttling, battery drain over an hour with the screen off, and frame pacing ([phone checklist](testing.md#phone-validation)).
