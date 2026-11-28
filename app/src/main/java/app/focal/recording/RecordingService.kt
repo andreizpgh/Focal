@@ -25,10 +25,12 @@ import app.focal.BuildConfig
 import app.focal.FocalApplication
 import app.focal.R
 import app.focal.ui.state.UndoableActions
+import app.focal.core.AudioConditioning
 import app.focal.core.DecodePolicy
 import app.focal.core.LevelMeter
 import app.focal.core.LivePreviewStabilizer
 import app.focal.core.MeterMath
+import app.focal.core.SegmenterConfig
 import app.focal.core.SpeechDetector
 import app.focal.core.SpeechTuning
 import app.focal.data.CaptureReason
@@ -984,7 +986,12 @@ class RecordingService : Service() {
                 app.engineGuard.working(target.automatic)
                 if (feedNote != target.noteId) {
                     feedNote = target.noteId
-                    feed = WindowFeed(store, target.noteId) { engine.detector() }
+                    val maxWindowMs = if (UltraEngine.usesCpuMemArena(this@RecordingService)) {
+                        SpeechTuning.MAX_WINDOW_MS
+                    } else {
+                        SpeechTuning.LEAN_MAX_WINDOW_MS
+                    }
+                    feed = WindowFeed(store, target.noteId, SegmenterConfig(maxMs = maxWindowMs)) { engine.detector() }
                 }
                 val outcome = try { process(target, checkNotNull(feed), engine) }
                 catch (error: Exception) {
@@ -1055,7 +1062,10 @@ class RecordingService : Service() {
             var lastProgress = -1f
             var previewFromMs = -1L
             var previewEndMs = -1L
+            var previewSpeechMs = -1L
             var previewWasPaused = false
+            var lastPreviewStartedAt = 0L
+            var lastPreviewCostMs = 0L
             val previewStabilizer = LivePreviewStabilizer()
             while (true) {
                 currentCoroutineContext().ensureActive()
@@ -1120,6 +1130,7 @@ class RecordingService : Service() {
                         // A committed window replaced the open tail: clear stale ephemeral preview until the next tail speaks.
                         previewFromMs = -1L
                         previewEndMs = -1L
+                        previewSpeechMs = -1L
                         previewWasPaused = false
                         previewStabilizer.reset()
                         updateLive { if (it.noteId == id) it.copy(pending = pending, preview = "") else it }
@@ -1146,28 +1157,41 @@ class RecordingService : Service() {
                     if (pending != null) return Outcome.Blocked(engine.failure ?: "Saved audio can be transcribed later.", engine.cause)
                     return complete(id, fromFinish = target.fromFinish)
                 }
-                // Balanced pause-aware, confidence-gated in-memory live preview while recording on screen.
+                // Balanced pause-aware, duty-cycle-capped live preview on a sliding acoustic tail while on screen.
                 if (live && decoder != null && !note.legacy && AppPresence.visible && session?.paused?.get() != true &&
-                    !power.isPowerSaveMode && !DeviceSpeechPolicy.warm(this)
+                    !power.isPowerSaveMode && !DeviceSpeechPolicy.warmForPreview(this)
                 ) {
                     val tailStart = store.lastWindow(id)?.ownEndMs ?: 0L
                     val tailEnd = note.duration
                     val tailLen = tailEnd - tailStart
+                    val openSpeech = feed.openSpeechMs
                     val pausedTail = feed.openSilenceMs >= SpeechTuning.LIVE_PREVIEW_PAUSE_MS
                     val minTailMs = if (pausedTail) SpeechTuning.LIVE_PREVIEW_PAUSE_MIN_MS else SpeechTuning.LIVE_PREVIEW_MIN_MS
                     val minSpeechMs = if (pausedTail) SpeechTuning.LIVE_PREVIEW_PAUSE_MIN_SPEECH_MS else SpeechTuning.LIVE_PREVIEW_MIN_SPEECH_MS
                     val maxTail = SpeechTuning.MAX_WINDOW_MS + SpeechTuning.RIGHT_CONTEXT_MS
+                    val speechAdvanced = tailStart != previewFromMs || openSpeech > previewSpeechMs ||
+                        (pausedTail && !previewWasPaused && openSpeech > 0L)
                     val stepDue = tailStart != previewFromMs ||
                         tailEnd - previewEndMs >= SpeechTuning.LIVE_PREVIEW_STEP_MS ||
                         (pausedTail && !previewWasPaused && tailEnd - previewEndMs >= SpeechTuning.LIVE_PREVIEW_PAUSE_STEP_MS)
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    val budgetReady = lastPreviewCostMs == 0L ||
+                        nowElapsed - lastPreviewStartedAt >= lastPreviewCostMs * SpeechTuning.LIVE_PREVIEW_DUTY_MULTIPLIER
                     val readyForPreview = tailLen in minTailMs..maxTail &&
-                        feed.openSpeechMs >= minSpeechMs &&
-                        stepDue
+                        openSpeech >= minSpeechMs &&
+                        speechAdvanced &&
+                        stepDue &&
+                        budgetReady
                     if (readyForPreview) {
+                        val cropStart = if (tailLen > SpeechTuning.LIVE_PREVIEW_TAIL_WINDOW_MS) {
+                            maxOf(tailStart, tailEnd - SpeechTuning.LIVE_PREVIEW_TAIL_WINDOW_MS)
+                        } else tailStart
+                        val previewStartElapsed = SystemClock.elapsedRealtime()
+                        lastPreviewStartedAt = previewStartElapsed
                         val words = try {
                             transcriber = decoder
                             app.engineGuard.inside(EngineStage.DECODE) {
-                                decoder.preview(store, id, tailStart, tailEnd, engine.threads)
+                                decoder.preview(store, id, cropStart, tailEnd, engine.threads)
                             }
                         } catch (error: OutOfMemoryError) {
                             Log.w(TAG, "Live preview ran out of memory", error)
@@ -1176,11 +1200,20 @@ class RecordingService : Service() {
                         } catch (error: Exception) {
                             if (error is CancellationException) throw error
                             emptyList()
+                        } finally {
+                            lastPreviewCostMs = (SystemClock.elapsedRealtime() - previewStartElapsed).coerceAtLeast(1L)
                         }
                         previewFromMs = tailStart
                         previewEndMs = tailEnd
+                        previewSpeechMs = openSpeech
                         previewWasPaused = pausedTail
-                        val text = previewStabilizer.accept(tailStart, tailEnd, words, paused = pausedTail)
+                        val text = previewStabilizer.accept(
+                            tailStartMs = tailStart,
+                            tailEndMs = tailEnd,
+                            words = words,
+                            paused = pausedTail,
+                            cropStartMs = cropStart,
+                        )
                         if (!text.isNullOrBlank()) {
                             updateLive { if (it.noteId == id && it.capturing) it.copy(preview = text) else it }
                         }
@@ -1361,7 +1394,7 @@ class RecordingService : Service() {
         fun detector(): SpeechDetector? = vad?.let { opened ->
             segmenting()
             opened.reset()
-            SpeechDetector { window -> segmenting(); opened.isSpeech(window) }
+            AudioConditioning.conditionedDetector { window -> segmenting(); opened.isSpeech(window) }
         }
 
         private fun segmenting() {

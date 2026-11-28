@@ -2,6 +2,7 @@ package app.focal.recording
 
 import app.focal.core.EndKind
 import app.focal.core.Segmenter
+import app.focal.core.SegmenterConfig
 import app.focal.core.SegmenterStart
 import app.focal.core.SpeechDetector
 import app.focal.core.WindowGate
@@ -19,6 +20,7 @@ import java.io.RandomAccessFile
 internal class WindowFeed(
     private val store: NoteStore,
     private val noteId: String,
+    private val segmenterConfig: SegmenterConfig = SegmenterConfig(),
     private val detector: () -> SpeechDetector?,
 ) {
     private var segmenter: Segmenter? = null
@@ -48,8 +50,11 @@ internal class WindowFeed(
     private fun advanceTail(durableMs: Long, finished: Boolean): Boolean {
         val last = store.lastWindow(noteId)
         if (last?.endKind == EndKind.FINAL) { complete = true; return false }
-        val current = segmenter ?: Segmenter(detector(), last?.let { SegmenterStart.after(it.plan()) } ?: SegmenterStart.BEGINNING)
-            .also { segmenter = it }
+        val current = segmenter ?: Segmenter(
+            detector(),
+            last?.let { SegmenterStart.after(it.plan()) } ?: SegmenterStart.BEGINNING,
+            segmenterConfig,
+        ).also { segmenter = it }
         // A recording that ends exactly at a cut has no FINAL window: its segmenter is finished all the same.
         if (current.isFinished) { complete = true; return false }
         val checkpoint = (last?.ownEndMs ?: 0L) * SAMPLES_PER_MS
@@ -79,8 +84,12 @@ internal class WindowFeed(
         var current = segmenter
         if (current == null || gapStartMs == null) {
             val previous = store.windowEndingAt(noteId, gap.startMs)?.takeIf { !it.legacy && it.endKind != EndKind.FINAL }
-            current = Segmenter(detector(), previous?.let { SegmenterStart.after(it.plan()) }
-                ?: SegmenterStart.range(store.nextWindowIndex(noteId), gap.startMs))
+            current = Segmenter(
+                detector(),
+                previous?.let { SegmenterStart.after(it.plan()) }
+                    ?: SegmenterStart.range(store.nextWindowIndex(noteId), gap.startMs),
+                segmenterConfig,
+            )
             segmenter = current
             gapStartMs = gap.startMs
         }

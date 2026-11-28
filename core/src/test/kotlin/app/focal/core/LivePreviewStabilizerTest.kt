@@ -84,4 +84,27 @@ class LivePreviewStabilizerTest {
         val nextWindowNoisy = listOf(word("uh", 6000, 6400, confidence = 0.20))
         assertNull(stabilizer.accept(6000L, 8800L, nextWindowNoisy, paused = false))
     }
+
+    @Test fun slidingAcousticCropPreservesEarlierLockedWordsWithoutDuplicates() {
+        val stabilizer = LivePreviewStabilizer()
+        val early = listOf(
+            word("Long", 200, 600),
+            word("midrange", 700, 1400),
+            word("recording", 1500, 2300),
+            word("session", 5200, 5900),
+        )
+        assertEquals("Long midrange recording session", stabilizer.accept(0L, 6500L, early, paused = false))
+
+        // Open window reaches 13s; preview decodes only sliding crop [5500..13000], starting mid-word at 5600ms.
+        val slidingCrop = listOf(
+            word("ion", 5550, 5850), // inside 400ms crop margin -> ignored
+            word("continues", 6100, 6800),
+            word("smoothly", 6900, 7600),
+            word("without", 7700, 8300),
+        )
+        assertEquals(
+            "Long midrange recording session continues smoothly without",
+            stabilizer.accept(0L, 13_000L, slidingCrop, paused = true, cropStartMs = 5_500L),
+        )
+    }
 }

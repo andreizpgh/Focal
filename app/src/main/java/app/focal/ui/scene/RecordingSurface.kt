@@ -544,10 +544,16 @@ private fun TextRegion(
     val paragraphs = scene.paragraphs
     val topMask = remember { VerticalGradientCache() }
     val bottomMask = remember { BottomMaskCache() }
+    val lineHeightPx = with(density) { FocalType.sceneText.lineHeight.toPx() }
     Box(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .graphicsLayer {
+                val f = frame.value
+                val masked = max(listState.overflow(lineHeightPx), f.stageTextAlpha)
+                val needsOffscreen = f.textMask * masked >= 1f || latest.value > 0f
+                compositingStrategy = if (needsOffscreen) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+            }
             .drawWithContent {
                 val f = frame.value
                 clipRect(top = f.textTop, bottom = f.textBottom) { this@drawWithContent.drawContent() }

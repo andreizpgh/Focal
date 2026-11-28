@@ -18,13 +18,24 @@ object DecodePolicy {
     }
 
     /**
-     * The cores outside the slowest cluster, from each core's maximum frequency (null when unreadable).
-     * A phone whose cores all share one maximum frequency counts all of them. When any frequency is unknown,
-     * half of the [available] cores are assumed to be performance cores.
+     * The cores outside the slowest cluster, from each core's maximum frequency (null when unreadable) or, when
+     * SELinux hides cpufreq, from GKI `cpu_capacity`. A phone whose cores all share one metric counts all of them.
+     * When neither sysfs table is complete, half of the [available] cores are assumed to be performance cores.
      */
-    fun performanceCores(maxFrequencies: List<Long?>, available: Int): Int {
-        val known = maxFrequencies.filterNotNull().filter { it > 0 }
-        if (known.isEmpty() || known.size != maxFrequencies.size) return (available / 2).coerceAtLeast(1)
+    fun performanceCores(
+        maxFrequencies: List<Long?>,
+        available: Int,
+        capacities: List<Long?> = emptyList(),
+    ): Int {
+        fasterClusterCount(maxFrequencies)?.let { return it }
+        fasterClusterCount(capacities)?.let { return it }
+        return (available / 2).coerceAtLeast(1)
+    }
+
+    private fun fasterClusterCount(metrics: List<Long?>): Int? {
+        if (metrics.isEmpty()) return null
+        val known = metrics.filterNotNull().filter { it > 0 }
+        if (known.isEmpty() || known.size != metrics.size) return null
         val slowest = known.min()
         val faster = known.count { it > slowest }
         return if (faster == 0) known.size else faster

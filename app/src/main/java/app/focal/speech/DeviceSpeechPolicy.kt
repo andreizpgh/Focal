@@ -8,7 +8,7 @@ import java.io.File
 
 /** The device facts behind the recognizer's thread count, read when a recognizer is created. */
 internal object DeviceSpeechPolicy {
-    /** Cores outside the slowest cluster, from each core's maximum frequency in sysfs. */
+    /** Cores outside the slowest cluster, from cpufreq or GKI cpu_capacity in sysfs. */
     val performanceCores: Int by lazy {
         val available = Runtime.getRuntime().availableProcessors()
         val frequencies = (0 until available).map { cpu ->
@@ -16,12 +16,21 @@ internal object DeviceSpeechPolicy {
                 File("/sys/devices/system/cpu/cpu$cpu/cpufreq/cpuinfo_max_freq").readText().trim().toLong()
             }.getOrNull()
         }
-        DecodePolicy.performanceCores(frequencies, available)
+        val capacities = (0 until available).map { cpu ->
+            runCatching {
+                File("/sys/devices/system/cpu/cpu$cpu/cpu_capacity").readText().trim().toLong()
+            }.getOrNull()
+        }
+        DecodePolicy.performanceCores(frequencies, available, capacities)
     }
 
     /** True under a thermal status of moderate or worse (API 29+). */
     fun warm(context: Context): Boolean = Build.VERSION.SDK_INT >= 29 &&
         context.getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+
+    /** True as soon as thermal throttling begins (LIGHT or worse): optional live preview yields early. */
+    fun warmForPreview(context: Context): Boolean = Build.VERSION.SDK_INT >= 29 &&
+        context.getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_LIGHT
 
     fun powerSave(context: Context): Boolean = context.getSystemService(PowerManager::class.java).isPowerSaveMode
 

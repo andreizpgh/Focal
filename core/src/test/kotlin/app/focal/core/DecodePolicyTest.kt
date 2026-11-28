@@ -32,5 +32,8 @@ class DecodePolicyTest {
         assertEquals(4, DecodePolicy.performanceCores(List(4) { 2_000_000L }, 4))
         assertEquals(4, DecodePolicy.performanceCores(listOf(1L, null, 2L, 3L, 4L, 5L, 6L, 7L), 8))
         assertEquals(1, DecodePolicy.performanceCores(emptyList(), 1))
+        // When SELinux hides cpufreq on an 8-core 2+6 midrange chip, GKI cpu_capacity keeps threads off A55 cores.
+        val capacities2Plus6 = List(6) { 275L } + List(2) { 1_024L }
+        assertEquals(2, DecodePolicy.performanceCores(List(8) { null }, 8, capacities2Plus6))
     }
 }

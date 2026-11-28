@@ -33,26 +33,42 @@ class LivePreviewStabilizer(
     }
 
     /**
-     * Incorporates one ephemeral preview decode of `[tailStartMs, tailEndMs]` and returns the preview text to
-     * display (or null when nothing reliable should be shown yet).
+     * Incorporates one ephemeral preview decode of `[cropStartMs, tailEndMs]` within the open window starting at
+     * [tailStartMs], and returns the preview text to display (or null when nothing reliable should be shown yet).
+     *
+     * When [cropStartMs] > [tailStartMs] (sliding acoustic tail on a long open window), earlier stabilized words
+     * before the crop stay locked so the beginning of the utterance never disappears while CPU stays bounded.
      */
-    fun accept(tailStartMs: Long, tailEndMs: Long, words: List<Word>, paused: Boolean): String? {
+    fun accept(
+        tailStartMs: Long,
+        tailEndMs: Long,
+        words: List<Word>,
+        paused: Boolean,
+        cropStartMs: Long = tailStartMs,
+    ): String? {
         if (tailStartMs != openTailStartMs) {
             reset()
             openTailStartMs = tailStartMs
         }
-        val candidate = trimTrailing(words, tailEndMs, paused)
-        if (candidate.isEmpty()) return format(shownWords)
+        val cropped = if (cropStartMs > tailStartMs) {
+            val minMid2 = 2L * (cropStartMs + SpeechTuning.LIVE_PREVIEW_CROP_MARGIN_MS)
+            words.filter { it.startMs + it.endMs >= minMid2 }
+        } else words
+        val candidateTail = trimTrailing(cropped, tailEndMs, paused)
+        if (candidateTail.isEmpty()) return format(shownWords)
 
-        val content = candidate.filterNot { it.punctOnly }
-        if (content.isEmpty()) return format(shownWords)
+        val tailContent = candidateTail.filterNot { it.punctOnly }
+        if (tailContent.isEmpty()) return format(shownWords)
 
-        val doubtRatio = content.count(::isDoubtful).toDouble() / content.size
+        val doubtRatio = tailContent.count(::isDoubtful).toDouble() / tailContent.size
         // Always withhold broadly noisy/hallucinated decodes; keep whatever stable text was already shown.
         if (doubtRatio > maxDoubtRatio) {
-            lastCandidate = candidate
             return format(shownWords)
         }
+
+        val candidate = stitchPrefix(cropStartMs, tailStartMs, candidateTail)
+        val content = candidate.filterNot { it.punctOnly }
+        if (content.isEmpty()) return format(shownWords)
 
         if (paused) {
             // Brief natural pause (>= 350 ms silence): the phrase is acoustically complete and confident enough.
@@ -98,6 +114,20 @@ class LivePreviewStabilizer(
         var end = words.size
         while (end > 0 && words[end - 1].endMs > cutoff) end--
         return words.subList(0, end)
+    }
+
+    private fun stitchPrefix(cropStartMs: Long, tailStartMs: Long, candidateTail: List<Word>): List<Word> {
+        if (cropStartMs <= tailStartMs || shownWords.isEmpty()) return candidateTail
+        val firstStart = candidateTail.first().startMs
+        val prefix = shownWords.filter { it.endMs <= firstStart + SpeechTuning.DEDUPE_MS / 2 && it.startMs < firstStart }
+        if (prefix.isEmpty()) return candidateTail
+        val lastPrefix = prefix.last()
+        val tail = if (normalize(lastPrefix.text).let { it.isNotEmpty() && it == normalize(candidateTail.first().text) } &&
+            kotlin.math.abs(candidateTail.first().startMs - lastPrefix.startMs) < SpeechTuning.DEDUPE_MS
+        ) {
+            candidateTail.drop(1)
+        } else candidateTail
+        return prefix + tail
     }
 
     private fun isDoubtful(word: Word): Boolean =
